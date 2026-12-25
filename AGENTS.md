@@ -10,9 +10,9 @@ Setup size: FULL
 
 ## Gotchas
 
-- Skills come only from `dep0we/skills` at the commit in `source.lock` (or the file `SKILLS_LOCK_FILE` names). The tool never fetches and never reads the clone's working tree (`SKILLS_REPO` points at the clone; the tool checks that it holds the pinned commit, not that it is `dep0we/skills`). Moving the pin means editing that lock file.
+- Skills come only from `dep0we/skills` at the commit in `source.lock` (or the file `SKILLS_LOCK_FILE` names). The tool never runs `git fetch` and never reads the clone's working tree (`SKILLS_REPO` points at the clone; the tool checks that it holds the pinned commit, not that it is `dep0we/skills`). Moving the pin means editing that lock file.
 - There is no "lay every skill" option, on purpose (`README.md`, "Laying skills into a project").
-- The tool never deletes a file and never overwrites one whose hash moved. Keep both properties; tests cover them.
+- The tool never deletes a skill or rules file and never overwrites one whose hash moved; it rewrites only its own manifest. Keep both properties; tests cover them.
 - Destination directories are named in `DEST_DIRS` in `bin/lay-pack.sh`, and the agents-only case is a literal a few lines below the `--targets` handling. Both must match the allowed prefixes in `docs/SPEC.md` section 4, which describe a merge gate that is specified and not built yet.
 - `bin/vendor-skills.sh` and `bin/soften-tdd.py` refuse to run. `packs/` is superseded and kept because schema 4 manifests refer to it. Leave all three alone.
 - The tests are written for bash 3.2 (macOS) and run on bash 5 in CI. Each test builds throwaway fixtures; none writes into a real project.
