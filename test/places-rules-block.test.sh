@@ -58,6 +58,22 @@ printf '```\n# not a heading\n```\n\n# Real heading\n\nBody.\n' > "$t4b/AGENTS.m
 lay "$t4b"
 check_eq "a hash line inside a code fence is not a heading" "7" "$(line_of "$t4b/AGENTS.md" "$BEGIN")"
 
+# Fences as Markdown defines them: indented up to three spaces, tildes, a longer
+# opening run that a shorter run does not close, and a different character.
+for case_ in indented tilde longer mismatched; do
+  tf="$(new_target)" || exit 1
+  case "$case_" in
+    indented)   printf '   ```\n# Example heading\n   ```\n\n# Real heading\n\nBody.\n' > "$tf/AGENTS.md" ;;
+    tilde)      printf '~~~\n# Example heading\n~~~\n\n# Real heading\n\nBody.\n' > "$tf/AGENTS.md" ;;
+    longer)     printf '````\n```\n# Example heading\n```\n````\n\n# Real heading\n\nBody.\n' > "$tf/AGENTS.md" ;;
+    mismatched) printf '```\n~~~\n# Example heading\n~~~\n```\n\n# Real heading\n\nBody.\n' > "$tf/AGENTS.md" ;;
+  esac
+  lay "$tf"
+  real="$(line_of "$tf/AGENTS.md" '# Real heading')"
+  check_eq "fence ($case_): the block goes after the real heading" "$((real + 2))" "$(line_of "$tf/AGENTS.md" "$BEGIN")"
+  rm -rf "$tf"
+done
+
 # -------------------------------------- no heading at all: the very top
 t5="$(new_target)" || exit 1
 printf 'Just words.\nMore words.\n' > "$t5/AGENTS.md"

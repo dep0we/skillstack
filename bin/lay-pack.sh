@@ -872,8 +872,28 @@ rules_insert_point() {
   local n
   n="$(awk 'NR <= 20 && /^Setup size:/ { print NR; exit }' "$1")"
   if [ -z "$n" ]; then
-    n="$(awk '/^(```|~~~)/ { fence = !fence; next }
-              !fence && /^#{1,6}[ \t]/ { print NR; exit }' "$1")"
+    # Fences as Markdown has them: an opening run of three or more backticks or
+    # tildes, indented up to three spaces (a backtick run may not have a backtick
+    # after it); it is closed by a run of the same character at least as long,
+    # with nothing after it but spaces. Written without {n,m} so any awk reads it.
+    n="$(awk '
+      { line = $0; ind = 0
+        if (match(line, /^ */)) ind = RLENGTH
+        body = substr(line, ind + 1) }
+      fence != "" {
+        if (ind <= 3 && match(body, /^(```+|~~~+)[ \t]*$/)) {
+          run = body; sub(/[ \t]+$/, "", run)
+          if (substr(run, 1, 1) == fence && length(run) >= flen) fence = ""
+        }
+        next
+      }
+      ind <= 3 && match(body, /^(```+|~~~+)/) {
+        run = substr(body, 1, RLENGTH); after = substr(body, RLENGTH + 1)
+        if (substr(run, 1, 1) == "`" && index(after, "`") > 0) next
+        fence = substr(run, 1, 1); flen = length(run); next
+      }
+      line ~ /^#+[ \t]/ { h = line; sub(/[ \t].*$/, "", h); if (length(h) <= 6) { print NR; exit } }
+    ' "$1")"
   fi
   printf '%s' "${n:-0}"
 }
