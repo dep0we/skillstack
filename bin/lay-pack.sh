@@ -963,8 +963,10 @@ prepare_rules() {
   {
     printf '%s\n' "$RULES_BEGIN"
     printf '%s\n' "<!-- Managed by skillstack bin/lay-pack.sh --rules. Edit the source, not this block. -->"
-    cat "$src"
-    [ -n "$(tail -c 1 "$src")" ] && printf '\n'
+    # LF form whatever the source has, so the hash of the block never depends on
+    # the source's line ending. apply_rules gives it the target file's ending.
+    tr -d '\r' < "$src"
+    [ -n "$(tail -c 1 "$src" | tr -d '\r')" ] && printf '\n'
     printf '%s\n' "$RULES_END"
   } > "$RULES_BLOCK_FILE" || die "could not build the rules block"
   RULES_BLOCK_SHA="$(hash_of "$RULES_BLOCK_FILE")"

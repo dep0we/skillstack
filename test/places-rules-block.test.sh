@@ -181,6 +181,22 @@ check_eq "a hand-moved block is found by its markers: exit 0" 0 "$RC"
 check_eq "and stays where it was put" "$moved_line" "$(line_of "$t9/AGENTS.md" "$BEGIN")"
 check "with the new text" grep -q "Newer." "$t9/AGENTS.md"
 
+# A rules source that itself has CRLF line endings: the block is laid in LF
+# form, a second run is unchanged, and a later source change still applies.
+printf '# Working rules\r\n\r\nCRLF source.\r\n' > "$rules"
+tcs="$(new_target)" || exit 1
+lay "$tcs"
+check_eq "a CRLF source lays: exit 0" 0 "$RC"
+lay "$tcs"
+check_eq "a second run is unchanged, not 'edited': exit 0" 0 "$RC"
+check "says unchanged" grep -q "unchanged" "$out"
+printf '# Working rules\r\n\r\nCRLF source, newer.\r\n' > "$rules"
+lay "$tcs"
+check_eq "a changed CRLF source applies: exit 0" 0 "$RC"
+check "with the new text" grep -q "newer." "$tcs/AGENTS.md"
+printf '# Working rules\n\nAnswer first.\n' > "$rules"
+rm -rf "$tcs"
+
 # --------------------------------------------- dry run says where, writes nothing
 t10="$(new_target)" || exit 1
 printf 'Setup size: FULL\n\nBody.\n' > "$t10/AGENTS.md"
