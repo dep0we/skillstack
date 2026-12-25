@@ -297,6 +297,21 @@ git -C "$CC_ORIGIN" rm --quiet user/shared-rules.md
 git -C "$CC_ORIGIN" commit --quiet -m "rules removed"
 git -C "$FIXTURE_DIR/cc-nofile" fetch --quiet origin
 refuse_default "file absent at origin/main" "$FIXTURE_DIR/cc-nofile"
+# A local branch called origin/main must not win over the remote-tracking one.
+git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-trick" 2>/dev/null
+git -C "$FIXTURE_DIR/cc-trick" config user.email test@example.invalid
+git -C "$FIXTURE_DIR/cc-trick" config user.name test
+git -C "$FIXTURE_DIR/cc-trick" checkout --quiet -b origin/main
+printf '# Shared rules\n\nBRANCH TRICK.\n' > "$FIXTURE_DIR/cc-trick/user/shared-rules.md"
+git -C "$FIXTURE_DIR/cc-trick" commit --quiet -a -m "trick" 2>/dev/null
+git -C "$FIXTURE_DIR/cc-trick" update-ref -d refs/remotes/origin/main
+refuse_default "only a local branch named origin/main" "$FIXTURE_DIR/cc-trick"
+# A plain folder inside another repository is not a clone.
+mkdir -p "$FIXTURE_DIR/cc/sub-folder"
+refuse_default "a folder inside a repository" "$FIXTURE_DIR/cc/sub-folder"
+# A shallow clone cannot say which commit last changed the file.
+git clone --quiet --depth 1 "file://$CC_ORIGIN" "$FIXTURE_DIR/cc-shallow" 2>/dev/null
+refuse_default "a shallow clone" "$FIXTURE_DIR/cc-shallow"
 # The built-in default path is named in the error when the variable is unset.
 tp="$(new_target)" || exit 1
 env -u SHARED_RULES_FILE -u CLAUDE_CONFIG_REPO HOME="$FIXTURE_DIR/emptyhome" "$LAY" --rules "$tp" > "$out" 2>&1

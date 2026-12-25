@@ -53,7 +53,7 @@ nothing outside those lines. The text is `user/shared-rules.md` from the
 `dep0we/claude-config` clone at `CLAUDE_CONFIG_REPO` (default
 `~/Projects/claude-config`), read from its `origin/main` with git. The tool
 never fetches, so a clone that is behind lays the older text; the report names
-the commit it read. With no clone, no `origin/main` or no file it stops and
+the commit it read. The clone must be a full clone, not a shallow one. With no clone, no `origin/main` or no file it stops and
 writes nothing, and never falls back to another file. `SHARED_RULES_FILE`
 names a file to lay instead, for tests and trials, and records no commit. A
 source that holds a machine path, a credential or an address is refused. Re-running with an

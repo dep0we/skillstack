@@ -77,7 +77,7 @@ RULES_END="<!-- shared-rules:end -->"
 RULES_TARGET_NAME="AGENTS.md"
 RULES_REPO="dep0we/claude-config"
 RULES_FILE_IN_REPO="user/shared-rules.md"
-RULES_REF="origin/main"
+RULES_REF="refs/remotes/origin/main"
 RULES_DEFAULT_LABEL="claude-config user/shared-rules.md"
 
 # THE ONE PLACE THE IGNORE RULE IS NAMED.
@@ -798,21 +798,34 @@ RULES_END_LINE=0
 # last changed the file, which stays put while unrelated commits land on main.
 RULES_SRC_COMMIT=""
 fetch_rules_from_claude_config() {
-  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1"
+  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1" top here tip
   [ -d "$repo" ] \
     || die "no clone of $RULES_REPO at $repo. Clone it there, or set CLAUDE_CONFIG_REPO to where it is."
-  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 \
+  # A folder inside some other repository would pass a plain rev-parse, because
+  # git searches the parents. The clone has to be the top of its own repository.
+  top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" \
     || die "$repo is not a git repository. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
-  git -C "$repo" cat-file -e "${RULES_REF}^{commit}" 2>/dev/null \
+  here="$(cd "$repo" && pwd -P)"
+  [ "$(cd "$top" && pwd -P)" = "$here" ] \
+    || die "$repo is inside another repository, not a clone itself. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
+  # The provenance below comes from the file's history, which a shallow clone
+  # does not have.
+  [ "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)" = "false" ] \
+    || die "the clone at $repo is shallow, so the commit that last changed the rules cannot be told. Set CLAUDE_CONFIG_REPO to a full clone of $RULES_REPO."
+  # Resolve the ref once, to a commit, and read everything from that commit. The
+  # full ref name is used so a local branch called origin/main cannot win.
+  # GIT_NO_LAZY_FETCH keeps a partial clone from fetching a missing object.
+  export GIT_NO_LAZY_FETCH=1
+  tip="$(git -C "$repo" rev-parse --verify --quiet "${RULES_REF}^{commit}")" \
     || die "the clone at $repo has no $RULES_REF. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO, and fetch it first:
   git -C $repo fetch origin"
-  git -C "$repo" cat-file -e "$RULES_REF:$RULES_FILE_IN_REPO" 2>/dev/null \
+  git -C "$repo" cat-file -e "$tip:$RULES_FILE_IN_REPO" 2>/dev/null \
     || die "$RULES_FILE_IN_REPO is not in $RULES_REF of the clone at $repo. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
-  [ "$(git -C "$repo" cat-file -t "$RULES_REF:$RULES_FILE_IN_REPO")" = "blob" ] \
+  [ "$(git -C "$repo" cat-file -t "$tip:$RULES_FILE_IN_REPO")" = "blob" ] \
     || die "$RULES_FILE_IN_REPO in $RULES_REF of $repo is not a file"
-  git -C "$repo" cat-file blob "$RULES_REF:$RULES_FILE_IN_REPO" > "$out" \
+  git -C "$repo" cat-file blob "$tip:$RULES_FILE_IN_REPO" > "$out" \
     || die "could not read $RULES_FILE_IN_REPO from $RULES_REF of $repo"
-  RULES_SRC_COMMIT="$(git -C "$repo" log -1 --format=%H "$RULES_REF" -- "$RULES_FILE_IN_REPO")"
+  RULES_SRC_COMMIT="$(git -C "$repo" log -1 --format=%H "$tip" -- "$RULES_FILE_IN_REPO")"
   [ -n "$RULES_SRC_COMMIT" ] || die "could not find the commit that last changed $RULES_FILE_IN_REPO in $RULES_REF of $repo"
   info "rules source: $RULES_DEFAULT_LABEL at ${RULES_SRC_COMMIT:0:12} (from $RULES_REF of the clone; not fetched)"
 }

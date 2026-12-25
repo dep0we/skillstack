@@ -291,7 +291,9 @@ bin/lay-pack.sh --dry-run ... | --list <project> | --forget <skill> <project>
   from the working tree, and the tool never fetches. A missing clone, a path
   that is not a git repository, a clone without `origin/main`, or a missing file
   is an error that names `CLAUDE_CONFIG_REPO`, exit 1, nothing written, and no
-  other file is tried. The report prints the commit it read. `SHARED_RULES_FILE`
+  other file is tried. The clone must be a whole repository of its own, not a folder inside another
+  one, and not shallow (the recorded commit comes from the file's history). The
+  report prints the commit it read. `SHARED_RULES_FILE`
   overrides the source with a file path (tests, trials) and records no commit.
   `--rules` alone does not need the skills clone.
 - **Refused before anything is written:** a source holding an absolute machine
