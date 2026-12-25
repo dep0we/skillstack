@@ -49,13 +49,20 @@ not read from documentation; see
 
 `--rules` keeps a managed block at the top of the project's `AGENTS.md`, between
 `<!-- shared-rules:begin -->` and `<!-- shared-rules:end -->`, and touches
-nothing outside those lines. The text comes from `SHARED_RULES_FILE` (default
-`$SYSTEMS_ROOT/projects/agent-config/shared-rules.md`). A source that holds a
-machine path, a credential or an address is refused. Re-running with an
+nothing outside those lines. The text is `user/shared-rules.md` from the
+`dep0we/claude-config` clone at `CLAUDE_CONFIG_REPO` (default
+`~/Projects/claude-config`), read from its `origin/main` with git. The tool
+never fetches, so a clone that is behind lays the older text; the report names
+the commit it read. With no clone, no `origin/main` or no file it stops and
+writes nothing, and never falls back to another file. `SHARED_RULES_FILE`
+names a file to lay instead, for tests and trials, and records no commit. A
+source that holds a machine path, a credential or an address is refused. Re-running with an
 unchanged source changes nothing. A block edited by hand is reported and skipped.
 
 The tool records every file it writes, with a hash, in `.vendored-skills.json`
-at the project root (schema 5). It still reads the schema 4 files that the old
+at the project root (schema 5). A laid rules block records its source as
+`claude-config user/shared-rules.md`, the commit that last changed that file,
+and the file's hash, so a project says which approved version it holds. It still reads the schema 4 files that the old
 pack tool wrote. A write run against a schema 4 project stops with exit 1 and
 writes nothing, because a project's own checks may read only the old format;
 `--upgrade-manifest` is the explicit way through, and it keeps every recorded

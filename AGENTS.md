@@ -2,7 +2,7 @@ Setup size: FULL
 
 # skillstack
 
-`bin/lay-pack.sh` copies chosen agent skills, and the shared-rules block, into other project repositories. Skills come from the pinned `dep0we/skills` commit; the rules text comes from the file `SHARED_RULES_FILE` names (default under the Systems folder), not from the pin. A defect here can be written into any project it lays into. `README.md` explains the tool; `docs/SPEC.md` is the design and the manifest contract.
+`bin/lay-pack.sh` copies chosen agent skills, and the shared-rules block, into other project repositories. Skills come from the pinned `dep0we/skills` commit; the rules text comes from `user/shared-rules.md` at `origin/main` of the claude-config clone (`CLAUDE_CONFIG_REPO`, default `~/Projects/claude-config`; or the file `SHARED_RULES_FILE` names), not from the pin. The tool never fetches that clone either. A defect here can be written into any project it lays into. `README.md` explains the tool; `docs/SPEC.md` is the design and the manifest contract.
 
 ## Verify
 

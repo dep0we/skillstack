@@ -36,8 +36,12 @@
 # Environment:
 #   SKILLS_REPO         clone of dep0we/skills (default ~/Projects/skills)
 #   SKILLS_LOCK_FILE    pin file (default source.lock beside this script's repo)
-#   SHARED_RULES_FILE   rules source (default
-#                       $SYSTEMS_ROOT/projects/agent-config/shared-rules.md)
+#   CLAUDE_CONFIG_REPO  clone of dep0we/claude-config (default
+#                       ~/Projects/claude-config). --rules reads
+#                       user/shared-rules.md from its origin/main with git,
+#                       never from the working tree, and never fetches.
+#   SHARED_RULES_FILE   a rules file to lay instead (tests, trials). Records
+#                       no commit.
 #
 # Exit codes:
 #   0  finished, nothing was skipped
@@ -71,7 +75,10 @@ DEST_DIRS=(".claude/skills" ".agents/skills")
 RULES_BEGIN="<!-- shared-rules:begin -->"
 RULES_END="<!-- shared-rules:end -->"
 RULES_TARGET_NAME="AGENTS.md"
-RULES_DEFAULT_REL="projects/agent-config/shared-rules.md"
+RULES_REPO="dep0we/claude-config"
+RULES_FILE_IN_REPO="user/shared-rules.md"
+RULES_REF="origin/main"
+RULES_DEFAULT_LABEL="claude-config user/shared-rules.md"
 
 # THE ONE PLACE THE IGNORE RULE IS NAMED.
 #
@@ -781,14 +788,33 @@ RULES_AGENTS="$TARGET/$RULES_TARGET_NAME"
 RULES_BEGIN_LINE=0
 RULES_END_LINE=0
 
-# Finds SYSTEMS_ROOT without executing the roots file: only its one export line
-# is read, never sourced.
-systems_root() {
-  local v="${SYSTEMS_ROOT:-}" f="$HOME/.config/data-roots.env"
-  if [ -z "$v" ] && [ -f "$f" ]; then
-    v="$(grep -E '^[[:space:]]*(export[[:space:]]+)?SYSTEMS_ROOT=' "$f" | tail -1 | sed -E 's/^[^=]*=//; s/^["'"'"']//; s/["'"'"']$//')"
-  fi
-  printf '%s' "$v"
+# Reads the approved rules out of the claude-config clone and stops, with
+# nothing written, when it cannot. There is no other place it looks: a missing
+# clone, a clone without origin/main, or a missing file is an error that names
+# CLAUDE_CONFIG_REPO, never a reason to lay some other file. The file is read
+# from origin/main with git, so a local commit or an edit in the working tree
+# is never laid. It never fetches: the commit it reads is printed, so a clone
+# that is behind shows up in the report. RULES_SRC_COMMIT is the commit that
+# last changed the file, which stays put while unrelated commits land on main.
+RULES_SRC_COMMIT=""
+fetch_rules_from_claude_config() {
+  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1"
+  [ -d "$repo" ] \
+    || die "no clone of $RULES_REPO at $repo. Clone it there, or set CLAUDE_CONFIG_REPO to where it is."
+  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 \
+    || die "$repo is not a git repository. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
+  git -C "$repo" cat-file -e "${RULES_REF}^{commit}" 2>/dev/null \
+    || die "the clone at $repo has no $RULES_REF. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO, and fetch it first:
+  git -C $repo fetch origin"
+  git -C "$repo" cat-file -e "$RULES_REF:$RULES_FILE_IN_REPO" 2>/dev/null \
+    || die "$RULES_FILE_IN_REPO is not in $RULES_REF of the clone at $repo. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
+  [ "$(git -C "$repo" cat-file -t "$RULES_REF:$RULES_FILE_IN_REPO")" = "blob" ] \
+    || die "$RULES_FILE_IN_REPO in $RULES_REF of $repo is not a file"
+  git -C "$repo" cat-file blob "$RULES_REF:$RULES_FILE_IN_REPO" > "$out" \
+    || die "could not read $RULES_FILE_IN_REPO from $RULES_REF of $repo"
+  RULES_SRC_COMMIT="$(git -C "$repo" log -1 --format=%H "$RULES_REF" -- "$RULES_FILE_IN_REPO")"
+  [ -n "$RULES_SRC_COMMIT" ] || die "could not find the commit that last changed $RULES_FILE_IN_REPO in $RULES_REF of $repo"
+  info "rules source: $RULES_DEFAULT_LABEL at ${RULES_SRC_COMMIT:0:12} (from $RULES_REF of the clone; not fetched)"
 }
 
 # scan_rules_source <file> -- stops the run when the file looks private.
@@ -811,12 +837,11 @@ $report(Lines only, not the text. Fix the source file, or point SHARED_RULES_FIL
 # create, insert, unchanged, replace, or skip (a hand-edited block). Reads
 # only. Dies on anything it cannot place safely.
 prepare_rules() {
-  local src root label begin_n end_n cur_hash rec_block
+  local src label begin_n end_n cur_hash rec_block
   src="${SHARED_RULES_FILE:-}"
-  root="$(systems_root)"
   if [ -z "$src" ]; then
-    [ -n "$root" ] || die "SYSTEMS_ROOT is not set and is not in ~/.config/data-roots.env, so the default rules source cannot be found. Set SHARED_RULES_FILE to the rules file."
-    src="$root/$RULES_DEFAULT_REL"
+    src="$STAGE/rules-source"
+    fetch_rules_from_claude_config "$src"
   fi
   [ -f "$src" ] || die "the rules source does not exist: $src"
   [ -s "$src" ] || die "the rules source is empty: $src"
@@ -828,10 +853,9 @@ prepare_rules() {
     && die "the rules source contains the managed-block markers itself, which would corrupt the block"
 
   # The label is recorded in a committed file, so it never carries a machine
-  # path: a path under SYSTEMS_ROOT is written with that name, anything else as
-  # a bare file name.
-  if [ -n "$root" ] && [ "${src#"$root"/}" != "$src" ]; then
-    label="\$SYSTEMS_ROOT/${src#"$root"/}"
+  # path: the approved source has a fixed name, anything else is a bare file name.
+  if [ -z "${SHARED_RULES_FILE:-}" ]; then
+    label="$RULES_DEFAULT_LABEL"
   else
     label="$(basename "$src")"
   fi
@@ -900,8 +924,8 @@ apply_rules() {
     unchanged)
       RULES_STATE="unchanged: $RULES_TARGET_NAME already holds this block"
       # Leave the recorded time alone when the record already says the same.
-      stamp="$(printf '%s' "$manifest_json" | jq -r --arg s "$RULES_SRC_SHA" --arg b "$RULES_BLOCK_SHA" \
-        'if (.rules.sourceSha256 == $s and .rules.blockSha256 == $b) then .rules.installedAt else "" end')"
+      stamp="$(printf '%s' "$manifest_json" | jq -r --arg s "$RULES_SRC_SHA" --arg b "$RULES_BLOCK_SHA" --arg c "$RULES_SRC_COMMIT" \
+        'if (.rules.sourceSha256 == $s and .rules.blockSha256 == $b and (.rules.sourceCommit // "") == $c) then .rules.installedAt else "" end')"
       [ -n "$stamp" ] || stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
     create)
       RULES_STATE="created $RULES_TARGET_NAME with the rules block"
@@ -928,8 +952,9 @@ apply_rules() {
   esac
 
   RULES_JSON="$(jq -cn --arg f "$RULES_TARGET_NAME" --arg s "$RULES_SRC_LABEL" --arg sh "$RULES_SRC_SHA" \
-    --arg bh "$RULES_BLOCK_SHA" --arg at "$stamp" \
-    '{file:$f, source:$s, sourceSha256:$sh, blockSha256:$bh, installedAt:$at}')"
+    --arg bh "$RULES_BLOCK_SHA" --arg at "$stamp" --arg c "$RULES_SRC_COMMIT" \
+    '{file:$f, source:$s, sourceSha256:$sh, blockSha256:$bh, installedAt:$at}
+     + (if $c == "" then {} else {sourceCommit:$c} end)')"
 }
 
 # ------------------------------------------------------------ what to do

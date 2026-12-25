@@ -201,17 +201,108 @@ check_eq "refuses an empty rules source" 1 "$?"
 rm -rf "$tp"
 
 # ------------------------------------------------ the default source
-mkdir -p "$FIXTURE_DIR/sysroot/projects/agent-config"
-printf '# Shared rules\n\nDefault source.\n' > "$FIXTURE_DIR/sysroot/projects/agent-config/shared-rules.md"
-printf '# Personal\n\nMust never be laid.\n' > "$FIXTURE_DIR/sysroot/projects/agent-config/working-with-dan.md"
-t7="$(new_target)" || exit 1
-env -u SHARED_RULES_FILE SYSTEMS_ROOT="$FIXTURE_DIR/sysroot" "$LAY" --rules "$t7" > "$out" 2>&1
-check_eq "the default source is found under SYSTEMS_ROOT" 0 "$?"
-check "it is shared-rules.md" grep -q "Default source." "$t7/AGENTS.md"
-check_fails "never the personal file" grep -q "Must never be laid" "$t7/AGENTS.md"
-check_eq "the manifest label names shared-rules.md" '$SYSTEMS_ROOT/projects/agent-config/shared-rules.md' \
-  "$(jq -r '.rules.source' "$t7/.vendored-skills.json")"
-check_fails "the tool never names the personal file" grep -q "working-with-dan" "$LAY"
+# With no SHARED_RULES_FILE the rules come from user/shared-rules.md at
+# origin/main of the claude-config clone (CLAUDE_CONFIG_REPO), read with git,
+# never from the working tree and never from any other file.
+CC_ORIGIN="$FIXTURE_DIR/cc-origin"
+CC="$FIXTURE_DIR/cc"
+mkdir -p "$CC_ORIGIN/user"
+git -C "$CC_ORIGIN" init --quiet -b main
+git -C "$CC_ORIGIN" config user.email test@example.invalid
+git -C "$CC_ORIGIN" config user.name test
+printf '# Shared rules\n\nDefault source.\n' > "$CC_ORIGIN/user/shared-rules.md"
+printf '# Personal\n\nMust never be laid.\n' > "$CC_ORIGIN/user/about-dan.md"
+git -C "$CC_ORIGIN" add -A
+git -C "$CC_ORIGIN" commit --quiet -m "rules one"
+RULES_COMMIT="$(git -C "$CC_ORIGIN" rev-parse HEAD)"
+printf 'unrelated\n' > "$CC_ORIGIN/other.txt"
+git -C "$CC_ORIGIN" add -A
+git -C "$CC_ORIGIN" commit --quiet -m "unrelated change"
+git clone --quiet "$CC_ORIGIN" "$CC" 2>/dev/null
+git -C "$CC" config user.email test@example.invalid
+git -C "$CC" config user.name test
+# A local commit and a working-tree edit that origin/main does not have.
+printf '# Shared rules\n\nLOCAL ONLY.\n' > "$CC/user/shared-rules.md"
+git -C "$CC" commit --quiet -am "local only"
+printf '# Shared rules\n\nUNCOMMITTED.\n' > "$CC/user/shared-rules.md"
 
-rm -rf "$t" "$t2" "$t3" "$t4" "$t5" "$t6" "$t7" "$out"
+# The old default file is present on purpose: it must never be used.
+mkdir -p "$FIXTURE_DIR/sysroot/projects/agent-config"
+printf '# Old\n\nOld Systems file must never be laid.\n' > "$FIXTURE_DIR/sysroot/projects/agent-config/shared-rules.md"
+
+t7="$(new_target)" || exit 1
+env -u SHARED_RULES_FILE SYSTEMS_ROOT="$FIXTURE_DIR/sysroot" CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$t7" > "$out" 2>&1
+check_eq "the default source is the claude-config clone" 0 "$?"
+check "it lays user/shared-rules.md from origin/main" grep -q "Default source." "$t7/AGENTS.md"
+check_fails "not the local-only commit" grep -q "LOCAL ONLY" "$t7/AGENTS.md"
+check_fails "not the working tree" grep -q "UNCOMMITTED" "$t7/AGENTS.md"
+check_fails "never the personal file" grep -q "Must never be laid" "$t7/AGENTS.md"
+check_fails "never the old Systems file" grep -q "Old Systems file" "$t7/AGENTS.md"
+check_eq "the manifest names the source" "claude-config user/shared-rules.md" "$(jq -r '.rules.source' "$t7/.vendored-skills.json")"
+check_eq "and the commit that last changed the file" "$RULES_COMMIT" "$(jq -r '.rules.sourceCommit' "$t7/.vendored-skills.json")"
+check_eq "the source hash is the file at that commit" "$(git -C "$CC_ORIGIN" show "$RULES_COMMIT:user/shared-rules.md" | shasum -a 256 | awk '{print $1}')" \
+  "$(jq -r '.rules.sourceSha256' "$t7/.vendored-skills.json")"
+check "the report names the commit" grep -q "${RULES_COMMIT:0:12}" "$out"
+check_fails "no machine path in the manifest" grep -qF "$FIXTURE_DIR" "$t7/.vendored-skills.json"
+check_fails "the tool never names the personal file" grep -q "about-dan\|working-with-dan" "$LAY"
+
+# An unrelated commit on main does not change a laid copy or its manifest.
+cp "$t7/AGENTS.md" "$t7/AGENTS.before"
+cp "$t7/.vendored-skills.json" "$t7/m.before"
+printf 'more\n' >> "$CC_ORIGIN/other.txt"
+git -C "$CC_ORIGIN" commit --quiet -am "another unrelated change"
+git -C "$CC" fetch --quiet origin
+env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$t7" > "$out" 2>&1
+check_eq "a second default run exits 0" 0 "$?"
+check "AGENTS.md is byte-identical" cmp -s "$t7/AGENTS.md" "$t7/AGENTS.before"
+check "the manifest is byte-identical" cmp -s "$t7/.vendored-skills.json" "$t7/m.before"
+
+# A change to the rules file moves the block and the recorded commit.
+printf '# Shared rules\n\nSecond version.\n' > "$CC_ORIGIN/user/shared-rules.md"
+git -C "$CC_ORIGIN" commit --quiet -am "rules two"
+RULES_COMMIT2="$(git -C "$CC_ORIGIN" rev-parse HEAD)"
+git -C "$CC" fetch --quiet origin
+env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$t7" > "$out" 2>&1
+check_eq "a changed rules file exits 0" 0 "$?"
+check "the new text is laid" grep -q "Second version." "$t7/AGENTS.md"
+check_eq "the recorded commit moved" "$RULES_COMMIT2" "$(jq -r '.rules.sourceCommit' "$t7/.vendored-skills.json")"
+
+# An explicit SHARED_RULES_FILE still wins, and records no commit.
+t8="$(new_target)" || exit 1
+printf '# Working rules\n\nExplicit file.\n' > "$rules"
+SHARED_RULES_FILE="$rules" CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$t8" > "$out" 2>&1
+check_eq "an explicit file exits 0" 0 "$?"
+check "it is the explicit file that is laid" grep -q "Explicit file." "$t8/AGENTS.md"
+check_eq "no commit is recorded for it" "null" "$(jq -c '.rules.sourceCommit' "$t8/.vendored-skills.json")"
+
+# Every way the default can be missing is a stop, with nothing written and no
+# fall back to the old Systems file.
+refuse_default() {  # refuse_default <description> <repo path>
+  local tp
+  tp="$(new_target)" || exit 1
+  env -u SHARED_RULES_FILE SYSTEMS_ROOT="$FIXTURE_DIR/sysroot" CLAUDE_CONFIG_REPO="$2" "$LAY" --rules "$tp" > "$out" 2>&1
+  check_eq "$1: exits 1" 1 "$?"
+  check "$1: names CLAUDE_CONFIG_REPO" grep -q "CLAUDE_CONFIG_REPO" "$out"
+  check "$1: wrote no AGENTS.md" test ! -f "$tp/AGENTS.md"
+  check "$1: wrote no manifest" test ! -f "$tp/.vendored-skills.json"
+  rm -rf "$tp"
+}
+refuse_default "no clone" "$FIXTURE_DIR/not-here"
+mkdir -p "$FIXTURE_DIR/plain-dir"
+refuse_default "not a git repository" "$FIXTURE_DIR/plain-dir"
+git init --quiet "$FIXTURE_DIR/no-origin"
+refuse_default "no origin/main" "$FIXTURE_DIR/no-origin"
+git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-nofile" 2>/dev/null
+git -C "$CC_ORIGIN" rm --quiet user/shared-rules.md
+git -C "$CC_ORIGIN" commit --quiet -m "rules removed"
+git -C "$FIXTURE_DIR/cc-nofile" fetch --quiet origin
+refuse_default "file absent at origin/main" "$FIXTURE_DIR/cc-nofile"
+# The built-in default path is named in the error when the variable is unset.
+tp="$(new_target)" || exit 1
+env -u SHARED_RULES_FILE -u CLAUDE_CONFIG_REPO HOME="$FIXTURE_DIR/emptyhome" "$LAY" --rules "$tp" > "$out" 2>&1
+check_eq "no variable and no clone at the default path exits 1" 1 "$?"
+check "it names the default path" grep -q "emptyhome/Projects/claude-config" "$out"
+rm -rf "$tp"
+
+rm -rf "$t" "$t2" "$t3" "$t4" "$t5" "$t6" "$t7" "$t8" "$out"
 finish

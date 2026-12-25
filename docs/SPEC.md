@@ -285,11 +285,15 @@ bin/lay-pack.sh --dry-run ... | --list <project> | --forget <skill> <project>
 <!-- shared-rules:end -->
 ```
 
-- **Source for this release:** the file at `SHARED_RULES_FILE`, default
-  `$SYSTEMS_ROOT/projects/agent-config/shared-rules.md`. `SYSTEMS_ROOT` is
-  read from the environment, else from the one `export SYSTEMS_ROOT=` line in
-  `~/.config/data-roots.env`. That file is read, never executed. `--rules` alone
-  does not need the skills clone.
+- **Source:** `user/shared-rules.md` at `origin/main` of the
+  `dep0we/claude-config` clone named by `CLAUDE_CONFIG_REPO` (default
+  `~/Projects/claude-config`). The file is read with git from that ref, never
+  from the working tree, and the tool never fetches. A missing clone, a path
+  that is not a git repository, a clone without `origin/main`, or a missing file
+  is an error that names `CLAUDE_CONFIG_REPO`, exit 1, nothing written, and no
+  other file is tried. The report prints the commit it read. `SHARED_RULES_FILE`
+  overrides the source with a file path (tests, trials) and records no commit.
+  `--rules` alone does not need the skills clone.
 - **Refused before anything is written:** a source holding an absolute machine
   path, a sync-folder path, a Windows path, a credential or token shape, a
   private key block, an email address, an IP address, a private hostname or a
@@ -327,7 +331,8 @@ bin/lay-pack.sh --dry-run ... | --list <project> | --forget <skill> <project>
   },
   "rules": {
     "file": "AGENTS.md",
-    "source": "$SYSTEMS_ROOT/projects/agent-config/shared-rules.md",
+    "source": "claude-config user/shared-rules.md",
+    "sourceCommit": "<commit of claude-config that last changed the file>",
     "sourceSha256": "<sha256 of the rules source>",
     "blockSha256": "<sha256 of the block, markers included>",
     "installedAt": "<ISO 8601 timestamp>"
@@ -339,9 +344,12 @@ bin/lay-pack.sh --dry-run ... | --list <project> | --forget <skill> <project>
 - `commit` is per skill, because a later run can name only some skills and move
   them to a newer pin while the rest stay where they were. `source.commit` is
   the pin of the latest run that laid skills.
-- `rules.source` is a label. A path under `SYSTEMS_ROOT` is written with the
-  literal `$SYSTEMS_ROOT` in front, anything else as a bare file name. No
-  machine path is ever recorded.
+- `rules.source` is a label: `claude-config user/shared-rules.md` for the
+  default source, a bare file name when `SHARED_RULES_FILE` was used. No machine
+  path is ever recorded. `rules.sourceCommit` is the commit of `origin/main`
+  that last changed the file, so unrelated commits on main do not change a laid
+  copy. It is absent for a `SHARED_RULES_FILE` run. It is evidence, never
+  authority, like the rest of the file.
 - The per-file `sha256` is the tool's, as in schema 4: it drives hand-edit
   detection and `--forget`, and nothing else.
 - Everything in this file is evidence, never authority, under the trust model in
