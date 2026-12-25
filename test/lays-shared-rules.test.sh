@@ -303,9 +303,38 @@ git -C "$FIXTURE_DIR/cc-trick" config user.email test@example.invalid
 git -C "$FIXTURE_DIR/cc-trick" config user.name test
 git -C "$FIXTURE_DIR/cc-trick" checkout --quiet -b origin/main
 printf '# Shared rules\n\nBRANCH TRICK.\n' > "$FIXTURE_DIR/cc-trick/user/shared-rules.md"
-git -C "$FIXTURE_DIR/cc-trick" commit --quiet -a -m "trick" 2>/dev/null
+git -C "$FIXTURE_DIR/cc-trick" add -A
+git -C "$FIXTURE_DIR/cc-trick" commit --quiet -m "trick"
 git -C "$FIXTURE_DIR/cc-trick" update-ref -d refs/remotes/origin/main
 refuse_default "only a local branch named origin/main" "$FIXTURE_DIR/cc-trick"
+# A name that looks like the full ref, with nothing at the real one.
+git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-trick2" 2>/dev/null
+git -C "$FIXTURE_DIR/cc-trick2" config user.email test@example.invalid
+git -C "$FIXTURE_DIR/cc-trick2" config user.name test
+git -C "$FIXTURE_DIR/cc-trick2" branch refs/remotes/origin/main
+git -C "$FIXTURE_DIR/cc-trick2" update-ref -d refs/remotes/origin/main
+refuse_default "a local branch named like the full ref" "$FIXTURE_DIR/cc-trick2"
+# A symlink or a folder at the rules path is not the rules.
+git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-link" 2>/dev/null
+git -C "$FIXTURE_DIR/cc-link" config user.email test@example.invalid
+git -C "$FIXTURE_DIR/cc-link" config user.name test
+git -C "$FIXTURE_DIR/cc-link" checkout --quiet -b main2
+git -C "$FIXTURE_DIR/cc-link" rm --quiet user/shared-rules.md 2>/dev/null
+ln -s about-dan.md "$FIXTURE_DIR/cc-link/user/shared-rules.md"
+git -C "$FIXTURE_DIR/cc-link" add -A
+git -C "$FIXTURE_DIR/cc-link" commit --quiet -m "symlink"
+git -C "$FIXTURE_DIR/cc-link" update-ref refs/remotes/origin/main HEAD
+refuse_default "a symlink at the rules path" "$FIXTURE_DIR/cc-link"
+git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-dir" 2>/dev/null
+git -C "$FIXTURE_DIR/cc-dir" config user.email test@example.invalid
+git -C "$FIXTURE_DIR/cc-dir" config user.name test
+git -C "$FIXTURE_DIR/cc-dir" rm --quiet user/shared-rules.md 2>/dev/null
+mkdir -p "$FIXTURE_DIR/cc-dir/user/shared-rules.md"
+printf 'x\n' > "$FIXTURE_DIR/cc-dir/user/shared-rules.md/x.md"
+git -C "$FIXTURE_DIR/cc-dir" add -A
+git -C "$FIXTURE_DIR/cc-dir" commit --quiet -m "folder"
+git -C "$FIXTURE_DIR/cc-dir" update-ref refs/remotes/origin/main HEAD
+refuse_default "a folder at the rules path" "$FIXTURE_DIR/cc-dir"
 # A plain folder inside another repository is not a clone.
 mkdir -p "$FIXTURE_DIR/cc/sub-folder"
 refuse_default "a folder inside a repository" "$FIXTURE_DIR/cc/sub-folder"

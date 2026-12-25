@@ -798,7 +798,7 @@ RULES_END_LINE=0
 # last changed the file, which stays put while unrelated commits land on main.
 RULES_SRC_COMMIT=""
 fetch_rules_from_claude_config() {
-  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1" top here tip
+  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1" top here tip mode
   [ -d "$repo" ] \
     || die "no clone of $RULES_REPO at $repo. Clone it there, or set CLAUDE_CONFIG_REPO to where it is."
   # A folder inside some other repository would pass a plain rev-parse, because
@@ -816,13 +816,20 @@ fetch_rules_from_claude_config() {
   # full ref name is used so a local branch called origin/main cannot win.
   # GIT_NO_LAZY_FETCH keeps a partial clone from fetching a missing object.
   export GIT_NO_LAZY_FETCH=1
-  tip="$(git -C "$repo" rev-parse --verify --quiet "${RULES_REF}^{commit}")" \
+  # show-ref --verify takes only the exact ref, where rev-parse would also
+  # accept a local branch that merely has that name.
+  tip="$(git -C "$repo" show-ref --verify -s "$RULES_REF" 2>/dev/null)" \
     || die "the clone at $repo has no $RULES_REF. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO, and fetch it first:
   git -C $repo fetch origin"
-  git -C "$repo" cat-file -e "$tip:$RULES_FILE_IN_REPO" 2>/dev/null \
-    || die "$RULES_FILE_IN_REPO is not in $RULES_REF of the clone at $repo. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
-  [ "$(git -C "$repo" cat-file -t "$tip:$RULES_FILE_IN_REPO")" = "blob" ] \
-    || die "$RULES_FILE_IN_REPO in $RULES_REF of $repo is not a file"
+  git -C "$repo" cat-file -e "${tip}^{commit}" 2>/dev/null \
+    || die "$RULES_REF in the clone at $repo does not point at a commit. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
+  # A regular file only: a symlink or a folder at that path is not the rules.
+  mode="$(git -C "$repo" ls-tree "$tip" -- "$RULES_FILE_IN_REPO" 2>/dev/null | cut -d' ' -f1)"
+  case "$mode" in
+    100644|100755) ;;
+    "") die "$RULES_FILE_IN_REPO is not in $RULES_REF of the clone at $repo. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO." ;;
+    *)  die "$RULES_FILE_IN_REPO in $RULES_REF of the clone at $repo is not a regular file. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO." ;;
+  esac
   git -C "$repo" cat-file blob "$tip:$RULES_FILE_IN_REPO" > "$out" \
     || die "could not read $RULES_FILE_IN_REPO from $RULES_REF of $repo"
   RULES_SRC_COMMIT="$(git -C "$repo" log -1 --format=%H "$tip" -- "$RULES_FILE_IN_REPO")"
