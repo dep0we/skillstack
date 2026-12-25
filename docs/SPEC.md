@@ -275,8 +275,14 @@ bin/lay-pack.sh --dry-run ... | --list <project> | --forget <skill> <project>
 
 ### The shared rules block
 
-`--rules` writes one managed block at the top of the project's `AGENTS.md`
-(created if absent):
+`--rules` writes one managed block in the project's `AGENTS.md` (created if
+absent or empty, then the file is the block alone). Where a new block goes: directly
+after a line starting `Setup size:` found in the first 20 lines, so the
+repository's own size line stays near the top; otherwise directly after the first
+heading (a line of 1 to 6 `#` marks and a space, outside a code fence);
+otherwise at the very top. A blank line separates the block from its
+neighbours. A block that is already in the file is never moved, wherever it sits
+(including where someone moved it by hand): a changed source replaces it in place.
 
 ```
 <!-- shared-rules:begin -->
@@ -342,6 +348,10 @@ bin/lay-pack.sh --dry-run ... | --list <project> | --forget <skill> <project>
 }
 ```
 
+- `source` is written only by a run that lays skills (or already present from
+  one). A rules-only run on a fresh project writes no `source` section, so the
+  manifest holds no account or organisation handle: the rules entry names the
+  source as `claude-config user/shared-rules.md`, its commit and two hashes.
 - There is no pack concept. The key under `skills` is the skill name.
 - `commit` is per skill, because a later run can name only some skills and move
   them to a newer pin while the rest stay where they were. `source.commit` is

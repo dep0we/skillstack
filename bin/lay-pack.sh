@@ -265,7 +265,7 @@ read_manifest() {
       || die "$MANIFEST_NAME exists but is not valid JSON. Fix or delete it, then re-run."
     cat "$MANIFEST"
   else
-    printf '{"schemaVersion":%s,"source":{"repo":"%s"},"skills":{}}' "$SCHEMA_VERSION" "$SOURCE_REPO"
+    printf '{"schemaVersion":%s,"skills":{}}' "$SCHEMA_VERSION"
   fi
 }
 
@@ -781,6 +781,7 @@ stage_skill() {
 
 RULES_STATE=""
 RULES_ACTION=""
+RULES_INSERT_AFTER=0
 RULES_SKIPPED=0
 RULES_JSON="null"
 RULES_BLOCK_FILE="$STAGE/rules-block"
@@ -858,6 +859,25 @@ scan_rules_source() {
 $report(Lines only, not the text. Fix the source file, or point SHARED_RULES_FILE at a clean one.)"
 }
 
+# rules_insert_point <file> -- prints the number of the line the block goes
+# after, or 0 for the very top.
+#
+# The shared rules say a FULL repository's `Setup size:` line sits near the top
+# of AGENTS.md, so the block must not push it down. A `Setup size:` line in the
+# first 20 lines wins: the block goes directly after it, which also keeps it
+# below a title heading it sits under. Without one, the block goes directly after
+# the first heading (a line starting with 1 to 6 hash marks and a space, outside
+# a code fence), and with no heading, at the very top.
+rules_insert_point() {
+  local n
+  n="$(awk 'NR <= 20 && /^Setup size:/ { print NR; exit }' "$1")"
+  if [ -z "$n" ]; then
+    n="$(awk '/^(```|~~~)/ { fence = !fence; next }
+              !fence && /^#{1,6}[ \t]/ { print NR; exit }' "$1")"
+  fi
+  printf '%s' "${n:-0}"
+}
+
 # Works out what --rules would do and stores the answer in RULES_ACTION:
 # create, insert, unchanged, replace, or skip (a hand-edited block). Reads
 # only. Dies on anything it cannot place safely.
@@ -898,7 +918,7 @@ prepare_rules() {
 
   rec_block="$(printf '%s' "$manifest_json" | jq -r '.rules.blockSha256 // ""')"
 
-  if [ ! -f "$RULES_AGENTS" ]; then
+  if [ ! -f "$RULES_AGENTS" ] || [ ! -s "$RULES_AGENTS" ]; then
     RULES_ACTION="create"
     return 0
   fi
@@ -907,6 +927,7 @@ prepare_rules() {
   end_n="$(grep -cxF -e "$RULES_END" "$RULES_AGENTS")"
   if [ "$begin_n" -eq 0 ] && [ "$end_n" -eq 0 ]; then
     RULES_ACTION="insert"
+    RULES_INSERT_AFTER="$(rules_insert_point "$RULES_AGENTS")"
     return 0
   fi
   if [ "$begin_n" -ne 1 ] || [ "$end_n" -ne 1 ]; then
@@ -937,7 +958,7 @@ prepare_rules() {
 
 # Carries out RULES_ACTION and fills RULES_JSON (the manifest entry).
 apply_rules() {
-  local tmp="$STAGE/agents-new" stamp
+  local tmp="$STAGE/agents-new" stamp where
   stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   case "$RULES_ACTION" in
@@ -957,10 +978,27 @@ apply_rules() {
       [ "$DRY_RUN" -eq 1 ] && RULES_STATE="would create $RULES_TARGET_NAME with the rules block"
       [ "$DRY_RUN" -eq 1 ] || cat "$RULES_BLOCK_FILE" > "$RULES_AGENTS" || die "could not write $RULES_AGENTS" ;;
     insert)
-      RULES_STATE="added the rules block at the top of $RULES_TARGET_NAME"
-      [ "$DRY_RUN" -eq 1 ] && RULES_STATE="would add the rules block at the top of $RULES_TARGET_NAME"
+      if [ "$RULES_INSERT_AFTER" -gt 0 ]; then
+        where="after line $RULES_INSERT_AFTER of"
+      else
+        where="at the top of"
+      fi
+      RULES_STATE="added the rules block $where $RULES_TARGET_NAME"
+      [ "$DRY_RUN" -eq 1 ] && RULES_STATE="would add the rules block $where $RULES_TARGET_NAME"
       if [ "$DRY_RUN" -eq 0 ]; then
-        { cat "$RULES_BLOCK_FILE"; printf '\n'; cat "$RULES_AGENTS"; } > "$tmp" || die "could not build the new $RULES_TARGET_NAME"
+        {
+          if [ "$RULES_INSERT_AFTER" -gt 0 ]; then
+            head -n "$RULES_INSERT_AFTER" "$RULES_AGENTS"
+            # A last line with no newline needs one before anything follows it.
+            [ -n "$(head -n "$RULES_INSERT_AFTER" "$RULES_AGENTS" | tail -c 1)" ] && printf '\n'
+            sed -n "${RULES_INSERT_AFTER}p" "$RULES_AGENTS" | grep -q '[^[:space:]]' && printf '\n'
+          fi
+          cat "$RULES_BLOCK_FILE"
+          if awk -v n="$RULES_INSERT_AFTER" 'END { exit !(NR > n) }' "$RULES_AGENTS"; then
+            sed -n "$((RULES_INSERT_AFTER + 1))p" "$RULES_AGENTS" | grep -q '[^[:space:]]' && printf '\n'
+            tail -n +$((RULES_INSERT_AFTER + 1)) "$RULES_AGENTS"
+          fi
+        } > "$tmp" || die "could not build the new $RULES_TARGET_NAME"
         cat "$tmp" > "$RULES_AGENTS" || die "could not write $RULES_AGENTS"
       fi ;;
     replace)
@@ -1276,7 +1314,7 @@ printf '%s' "$manifest_json" | jq -S \
   --argjson schema "$SCHEMA_VERSION" \
   '.schemaVersion = $schema
    | del(.packs)
-   | .source = ((.source // {}) + {repo: $repo})
+   | (if $skillsrun or has("source") then .source = ((.source // {}) + {repo: $repo}) else . end)
    | (if $skillsrun then .source.commit = $commit else . end)
    | .skills = ((.skills // {}) + $entries)
    | (if $rules != null then .rules = $rules else . end)' > "$MANIFEST.tmp" || die "could not write $MANIFEST_NAME"

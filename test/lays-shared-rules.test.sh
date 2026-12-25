@@ -78,11 +78,11 @@ printf '# Project notes\n\nKeep this.\n' > "$t2/AGENTS.md"
 cp "$t2/AGENTS.md" "$t2/orig"
 run_lay "$out" --rules "$t2"
 check_eq "inserting into an existing file exits 0" 0 "$?"
-check_eq "the block is at the very top" "$BEGIN" "$(sed -n 1p "$t2/AGENTS.md")"
-check "says it added the block" grep -q "added the rules block at the top" "$out"
-tail -n 3 "$t2/AGENTS.md" > "$t2/tail3"
-check "the original content follows, byte for byte" cmp -s "$t2/tail3" <(tail -n 3 "$t2/orig")
-rm -f "$t2/orig" "$t2/tail3"
+check_eq "the heading stays on line 1" "# Project notes" "$(sed -n 1p "$t2/AGENTS.md")"
+check_eq "the block follows the heading" "$BEGIN" "$(sed -n 3p "$t2/AGENTS.md")"
+check "says it added the block" grep -q "added the rules block after line 1" "$out"
+check_eq "the original content follows the block" "Keep this." "$(tail -n 1 "$t2/AGENTS.md")"
+rm -f "$t2/orig"
 
 # ---------------------------------------------------- hand edit: skip, exit 2
 printf 'ONE HAND-WRITTEN LINE\n' > "$t2/edit"
