@@ -318,8 +318,10 @@ refuse_default "a local branch named like the full ref" "$FIXTURE_DIR/cc-trick2"
 check "the trick branch holds a rules file" git -C "$FIXTURE_DIR/cc-trick2" cat-file -e "refs/heads/refs/remotes/origin/main:user/shared-rules.md"
 # A signature line in the log must not end up in the recorded commit.
 git -C "$CC" config log.showSignature true
-env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$(new_target)" > "$out" 2>&1
+tsig="$(new_target)" || exit 1
+env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$tsig" > "$out" 2>&1
 check_eq "log.showSignature does not matter" 0 "$?"
+rm -rf "$tsig"
 git -C "$CC" config --unset log.showSignature
 # A symlink or a folder at the rules path is not the rules.
 git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-link" 2>/dev/null
@@ -342,6 +344,12 @@ git -C "$FIXTURE_DIR/cc-dir" add -A
 git -C "$FIXTURE_DIR/cc-dir" commit --quiet -m "folder"
 git -C "$FIXTURE_DIR/cc-dir" update-ref refs/remotes/origin/main HEAD
 refuse_default "a folder at the rules path" "$FIXTURE_DIR/cc-dir"
+# An inherited GIT_DIR must not turn a plain folder into a clone.
+tp="$(new_target)" || exit 1
+env -u SHARED_RULES_FILE GIT_DIR="$CC/.git" CLAUDE_CONFIG_REPO="$FIXTURE_DIR/plain-dir" "$LAY" --rules "$tp" > "$out" 2>&1
+check_eq "GIT_DIR does not make a plain folder a clone" 1 "$?"
+check "wrote no AGENTS.md under GIT_DIR" test ! -f "$tp/AGENTS.md"
+rm -rf "$tp"
 # A plain folder inside another repository is not a clone.
 mkdir -p "$FIXTURE_DIR/cc/sub-folder"
 refuse_default "a folder inside a repository" "$FIXTURE_DIR/cc/sub-folder"

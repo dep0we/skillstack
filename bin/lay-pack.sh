@@ -799,40 +799,42 @@ RULES_END_LINE=0
 RULES_SRC_COMMIT=""
 fetch_rules_from_claude_config() {
   local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1" top here tip mode
+  # Git run for this clone ignores an inherited GIT_DIR, which would point it at
+  # some other repository; ignores replacement objects, which would swap the
+  # commit read for a local one; and never fetches a missing object.
+  cc_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git -C "$repo" "$@"; }
   [ -d "$repo" ] \
     || die "no clone of $RULES_REPO at $repo. Clone it there, or set CLAUDE_CONFIG_REPO to where it is."
   # A folder inside some other repository would pass a plain rev-parse, because
   # git searches the parents. The clone has to be the top of its own repository.
-  top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" \
+  top="$(cc_git rev-parse --show-toplevel 2>/dev/null)" \
     || die "$repo is not a git repository. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
   here="$(cd "$repo" && pwd -P)"
   [ "$(cd "$top" && pwd -P)" = "$here" ] \
     || die "$repo is inside another repository, not a clone itself. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
   # The provenance below comes from the file's history, which a shallow clone
   # does not have.
-  [ "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)" = "false" ] \
+  [ "$(cc_git rev-parse --is-shallow-repository 2>/dev/null)" = "false" ] \
     || die "the clone at $repo is shallow, so the commit that last changed the rules cannot be told. Set CLAUDE_CONFIG_REPO to a full clone of $RULES_REPO."
   # Resolve the ref once, to a commit, and read everything from that commit. The
   # full ref name is used so a local branch called origin/main cannot win.
-  # GIT_NO_LAZY_FETCH keeps a partial clone from fetching a missing object.
-  export GIT_NO_LAZY_FETCH=1
   # show-ref --verify takes only the exact ref, where rev-parse would also
   # accept a local branch that merely has that name.
-  tip="$(git -C "$repo" show-ref --verify -s "$RULES_REF" 2>/dev/null)" \
+  tip="$(cc_git show-ref --verify -s "$RULES_REF" 2>/dev/null)" \
     || die "the clone at $repo has no $RULES_REF. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO, and fetch it first:
   git -C $repo fetch origin"
-  git -C "$repo" cat-file -e "${tip}^{commit}" 2>/dev/null \
+  cc_git cat-file -e "${tip}^{commit}" 2>/dev/null \
     || die "$RULES_REF in the clone at $repo does not point at a commit. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO."
   # A regular file only: a symlink or a folder at that path is not the rules.
-  mode="$(git -C "$repo" ls-tree "$tip" -- "$RULES_FILE_IN_REPO" 2>/dev/null | cut -d' ' -f1)"
+  mode="$(cc_git ls-tree "$tip" -- "$RULES_FILE_IN_REPO" 2>/dev/null | cut -d' ' -f1)"
   case "$mode" in
     100644|100755) ;;
     "") die "$RULES_FILE_IN_REPO is not in $RULES_REF of the clone at $repo. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO." ;;
     *)  die "$RULES_FILE_IN_REPO in $RULES_REF of the clone at $repo is not a regular file. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO." ;;
   esac
-  git -C "$repo" cat-file blob "$tip:$RULES_FILE_IN_REPO" > "$out" \
+  cc_git cat-file blob "$tip:$RULES_FILE_IN_REPO" > "$out" \
     || die "could not read $RULES_FILE_IN_REPO from $RULES_REF of $repo (a partial clone missing the file?). Set CLAUDE_CONFIG_REPO to a full clone of $RULES_REPO."
-  RULES_SRC_COMMIT="$(git -C "$repo" rev-list -1 "$tip" -- "$RULES_FILE_IN_REPO")"
+  RULES_SRC_COMMIT="$(cc_git rev-list -1 "$tip" -- "$RULES_FILE_IN_REPO")"
   case "$RULES_SRC_COMMIT" in
     *[!0-9a-f]*|"") RULES_SRC_COMMIT="" ;;
   esac
