@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "blockSha256": "c462e47543f29c4400a25c0afe05c96fb80acaf61103c93d81106f5d87e99d1f",
+    "file": "AGENTS.md",
+    "installedAt": "2026-12-25T21:39:34Z",
+    "source": "claude-config user/shared-rules.md",
+    "sourceCommit": "a7261813fd032c4f31a9e3027c2f15b8ae0bf7e2",
+    "sourceSha256": "7a8c26b7e4fdb0288de780362a455a364986cfdb5d507978348b8d2378610fd2"
+  },
+  "schemaVersion": 5,
+  "skills": {}
+}
