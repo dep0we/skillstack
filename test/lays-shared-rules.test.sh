@@ -311,9 +311,16 @@ refuse_default "only a local branch named origin/main" "$FIXTURE_DIR/cc-trick"
 git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-trick2" 2>/dev/null
 git -C "$FIXTURE_DIR/cc-trick2" config user.email test@example.invalid
 git -C "$FIXTURE_DIR/cc-trick2" config user.name test
-git -C "$FIXTURE_DIR/cc-trick2" branch refs/remotes/origin/main
+git -C "$FIXTURE_DIR/cc-trick2" branch refs/remotes/origin/main "$RULES_COMMIT2"
 git -C "$FIXTURE_DIR/cc-trick2" update-ref -d refs/remotes/origin/main
 refuse_default "a local branch named like the full ref" "$FIXTURE_DIR/cc-trick2"
+# The trick branch really holds a good rules file, so only the ref name stops it.
+check "the trick branch holds a rules file" git -C "$FIXTURE_DIR/cc-trick2" cat-file -e "refs/heads/refs/remotes/origin/main:user/shared-rules.md"
+# A signature line in the log must not end up in the recorded commit.
+git -C "$CC" config log.showSignature true
+env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$(new_target)" > "$out" 2>&1
+check_eq "log.showSignature does not matter" 0 "$?"
+git -C "$CC" config --unset log.showSignature
 # A symlink or a folder at the rules path is not the rules.
 git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-link" 2>/dev/null
 git -C "$FIXTURE_DIR/cc-link" config user.email test@example.invalid

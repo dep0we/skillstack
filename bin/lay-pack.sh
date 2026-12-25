@@ -831,9 +831,12 @@ fetch_rules_from_claude_config() {
     *)  die "$RULES_FILE_IN_REPO in $RULES_REF of the clone at $repo is not a regular file. Set CLAUDE_CONFIG_REPO to a clone of $RULES_REPO." ;;
   esac
   git -C "$repo" cat-file blob "$tip:$RULES_FILE_IN_REPO" > "$out" \
-    || die "could not read $RULES_FILE_IN_REPO from $RULES_REF of $repo"
-  RULES_SRC_COMMIT="$(git -C "$repo" log -1 --format=%H "$tip" -- "$RULES_FILE_IN_REPO")"
-  [ -n "$RULES_SRC_COMMIT" ] || die "could not find the commit that last changed $RULES_FILE_IN_REPO in $RULES_REF of $repo"
+    || die "could not read $RULES_FILE_IN_REPO from $RULES_REF of $repo (a partial clone missing the file?). Set CLAUDE_CONFIG_REPO to a full clone of $RULES_REPO."
+  RULES_SRC_COMMIT="$(git -C "$repo" rev-list -1 "$tip" -- "$RULES_FILE_IN_REPO")"
+  case "$RULES_SRC_COMMIT" in
+    *[!0-9a-f]*|"") RULES_SRC_COMMIT="" ;;
+  esac
+  [ -n "$RULES_SRC_COMMIT" ] || die "could not find the commit that last changed $RULES_FILE_IN_REPO in $RULES_REF of $repo. Set CLAUDE_CONFIG_REPO to a full clone of $RULES_REPO."
   info "rules source: $RULES_DEFAULT_LABEL at ${RULES_SRC_COMMIT:0:12} (from $RULES_REF of the clone; not fetched)"
 }
 
