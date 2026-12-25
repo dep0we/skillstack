@@ -15,7 +15,7 @@
 #
 # Usage:
 #   bin/lay-pack.sh --skills a,b,c [--rules] [--targets agents|both] <project>
-#   bin/lay-pack.sh --rules <project>
+#   bin/lay-pack.sh --rules [--allow-stale-rules] <project>
 #   bin/lay-pack.sh --skills a,b,c --dry-run <project>
 #   bin/lay-pack.sh --forget <skill> <project>
 #   bin/lay-pack.sh --upgrade-manifest ... <project>   (schema 4 projects only)
@@ -29,6 +29,10 @@
 # --rules writes the shared rules into a managed block at the top of the
 #   project's AGENTS.md, between <!-- shared-rules:begin --> and
 #   <!-- shared-rules:end -->. Nothing outside those lines is touched.
+# --allow-stale-rules lets --rules lay the claude-config checkout's local
+#   origin/main when it is behind the live remote or the remote cannot be
+#   reached. Without it that stops the run. The manifest records whether the
+#   commit was confirmed current.
 # --upgrade-manifest lets a write run rewrite a schema 4 manifest as schema 5.
 #   Without it, a write run against a schema 4 project stops, writing nothing.
 # --pack is retired. Packs are replaced by the pinned dep0we/skills source.
@@ -140,7 +144,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 info() { printf '%s\n' "$*"; }
 
 usage() {
-  sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-1}"
 }
 
@@ -173,6 +177,7 @@ LIST_ONLY=0
 SKILLS_GIVEN=0
 RULES_GIVEN=0
 UPGRADE_MANIFEST=0
+ALLOW_STALE=0
 TARGETS_MODE="both"
 
 while [ $# -gt 0 ]; do
@@ -191,6 +196,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --list)    LIST_ONLY=1; shift ;;
     --upgrade-manifest) UPGRADE_MANIFEST=1; shift ;;
+    --allow-stale-rules) ALLOW_STALE=1; shift ;;
     -h|--help) usage 0 ;;
     -*)        die "unknown option: $1 (try --help)" ;;
     *)
@@ -782,6 +788,8 @@ stage_skill() {
 RULES_STATE=""
 RULES_ACTION=""
 RULES_INSERT_AFTER=0
+RULES_CRLF=0
+RULES_CONFIRMED=""
 RULES_SKIPPED=0
 RULES_JSON="null"
 RULES_BLOCK_FILE="$STAGE/rules-block"
@@ -799,7 +807,7 @@ RULES_END_LINE=0
 # last changed the file, which stays put while unrelated commits land on main.
 RULES_SRC_COMMIT=""
 fetch_rules_from_claude_config() {
-  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1" top here tip mode
+  local repo="${CLAUDE_CONFIG_REPO:-$HOME/Projects/claude-config}" out="$1" top here tip mode live why
   # Git run for this clone ignores an inherited GIT_DIR, which would point it at
   # some other repository; ignores replacement objects, which would swap the
   # commit read for a local one; and never fetches a missing object.
@@ -840,7 +848,25 @@ fetch_rules_from_claude_config() {
     *[!0-9a-f]*|"") RULES_SRC_COMMIT="" ;;
   esac
   [ -n "$RULES_SRC_COMMIT" ] || die "could not find the commit that last changed $RULES_FILE_IN_REPO in $RULES_REF of $repo. Set CLAUDE_CONFIG_REPO to a full clone of $RULES_REPO."
-  info "rules source: $RULES_DEFAULT_LABEL at ${RULES_SRC_COMMIT:0:12} (from $RULES_REF of the clone; not fetched)"
+  # Is that commit still the tip of the live remote? ls-remote only asks; it
+  # changes nothing in the clone. The clone is not fetched either way.
+  live="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15" \
+    cc_git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 ls-remote origin refs/heads/main 2>/dev/null | cut -f1 | head -n 1)"
+  if [ "$live" = "$tip" ]; then
+    RULES_CONFIRMED="true"
+    info "rules source: $RULES_DEFAULT_LABEL at ${RULES_SRC_COMMIT:0:12} (confirmed current against the remote)"
+    return 0
+  fi
+  if [ -z "$live" ]; then
+    why="the remote of the clone at $repo could not be reached, so the commit cannot be confirmed current."
+  else
+    why="the clone at $repo is behind the remote (its $RULES_REF is ${tip:0:12}, the remote's main is ${live:0:12}). Bring it up to date with:
+  git -C $repo fetch origin"
+  fi
+  [ "$ALLOW_STALE" -eq 1 ] || die "$why
+To lay the local commit anyway, run again with --allow-stale-rules."
+  RULES_CONFIRMED="false"
+  info "rules source: $RULES_DEFAULT_LABEL at ${RULES_SRC_COMMIT:0:12} (NOT confirmed current: laid because of --allow-stale-rules)"
 }
 
 # scan_rules_source <file> -- stops the run when the file looks private.
@@ -869,33 +895,40 @@ $report(Lines only, not the text. Fix the source file, or point SHARED_RULES_FIL
 # the first heading (a line starting with 1 to 6 hash marks and a space, outside
 # a code fence), and with no heading, at the very top.
 rules_insert_point() {
+  # One pass. Lines inside a code fence count for nothing, and a trailing CR
+  # (a CRLF file) is ignored. Fences are as Markdown has them: an opening run of
+  # three or more backticks or tildes, indented up to three spaces (a backtick
+  # run may not have a backtick after it), closed by a run of the same character
+  # at least as long with nothing after it but spaces. No {n,m} so any awk reads it.
   local n
-  n="$(awk 'NR <= 20 && /^Setup size:/ { print NR; exit }' "$1")"
-  if [ -z "$n" ]; then
-    # Fences as Markdown has them: an opening run of three or more backticks or
-    # tildes, indented up to three spaces (a backtick run may not have a backtick
-    # after it); it is closed by a run of the same character at least as long,
-    # with nothing after it but spaces. Written without {n,m} so any awk reads it.
-    n="$(awk '
-      { line = $0; ind = 0
-        if (match(line, /^ */)) ind = RLENGTH
-        body = substr(line, ind + 1) }
-      fence != "" {
-        if (ind <= 3 && match(body, /^(```+|~~~+)[ \t]*$/)) {
-          run = body; sub(/[ \t]+$/, "", run)
-          if (substr(run, 1, 1) == fence && length(run) >= flen) fence = ""
-        }
-        next
+  n="$(awk '
+    { line = $0; sub(/\r$/, "", line); ind = 0
+      if (match(line, /^ */)) ind = RLENGTH
+      body = substr(line, ind + 1) }
+    fence != "" {
+      if (ind <= 3 && match(body, /^(```+|~~~+)[ \t]*$/)) {
+        run = body; sub(/[ \t]+$/, "", run)
+        if (substr(run, 1, 1) == fence && length(run) >= flen) fence = ""
       }
-      ind <= 3 && match(body, /^(```+|~~~+)/) {
-        run = substr(body, 1, RLENGTH); after = substr(body, RLENGTH + 1)
-        if (substr(run, 1, 1) == "`" && index(after, "`") > 0) next
-        fence = substr(run, 1, 1); flen = length(run); next
-      }
-      line ~ /^#+[ \t]/ { h = line; sub(/[ \t].*$/, "", h); if (length(h) <= 6) { print NR; exit } }
-    ' "$1")"
-  fi
+      next
+    }
+    ind <= 3 && match(body, /^(```+|~~~+)/) {
+      run = substr(body, 1, RLENGTH); after = substr(body, RLENGTH + 1)
+      if (substr(run, 1, 1) == "`" && index(after, "`") > 0) next
+      fence = substr(run, 1, 1); flen = length(run); next
+    }
+    NR <= 20 && setup == 0 && line ~ /^Setup size:/ { setup = NR }
+    head == 0 && line ~ /^#+[ \t]/ { h = line; sub(/[ \t].*$/, "", h); if (length(h) <= 6) head = NR }
+    END { if (setup > 0) print setup; else if (head > 0) print head }
+  ' "$1")"
   printf '%s' "${n:-0}"
+}
+
+# marker_lines <file> <marker> -- the numbers of the lines that are exactly the
+# marker, with or without a trailing CR, so a file converted to CRLF is still
+# found.
+marker_lines() {
+  awk -v m="$2" '{ sub(/\r$/, "") } $0 == m { print NR }' "$1"
 }
 
 # Works out what --rules would do and stores the answer in RULES_ACTION:
@@ -943,23 +976,28 @@ prepare_rules() {
     return 0
   fi
 
-  begin_n="$(grep -cxF -e "$RULES_BEGIN" "$RULES_AGENTS")"
-  end_n="$(grep -cxF -e "$RULES_END" "$RULES_AGENTS")"
+  begin_n="$(marker_lines "$RULES_AGENTS" "$RULES_BEGIN" | wc -l | tr -d ' ')"
+  end_n="$(marker_lines "$RULES_AGENTS" "$RULES_END" | wc -l | tr -d ' ')"
   if [ "$begin_n" -eq 0 ] && [ "$end_n" -eq 0 ]; then
     RULES_ACTION="insert"
     RULES_INSERT_AFTER="$(rules_insert_point "$RULES_AGENTS")"
+    # The file's own line ending, from its first line.
+    head -n 1 "$RULES_AGENTS" | grep -q "$(printf '\r')" && RULES_CRLF=1
     return 0
   fi
   if [ "$begin_n" -ne 1 ] || [ "$end_n" -ne 1 ]; then
     die "$RULES_TARGET_NAME has $begin_n begin and $end_n end markers for the rules block; there must be exactly one of each. Fix the file by hand, then run again."
   fi
-  RULES_BEGIN_LINE="$(grep -nxF -e "$RULES_BEGIN" "$RULES_AGENTS" | cut -d: -f1)"
-  RULES_END_LINE="$(grep -nxF -e "$RULES_END" "$RULES_AGENTS" | cut -d: -f1)"
+  RULES_BEGIN_LINE="$(marker_lines "$RULES_AGENTS" "$RULES_BEGIN")"
+  RULES_END_LINE="$(marker_lines "$RULES_AGENTS" "$RULES_END")"
+  # The line ending the block already has is the one it keeps.
+  sed -n "${RULES_BEGIN_LINE}p" "$RULES_AGENTS" | grep -q "$(printf '\r')" && RULES_CRLF=1
   [ "$RULES_BEGIN_LINE" -lt "$RULES_END_LINE" ] \
     || die "the end marker comes before the begin marker in $RULES_TARGET_NAME. Fix the file by hand, then run again."
 
   tail -n +"$RULES_BEGIN_LINE" "$RULES_AGENTS" | head -n $((RULES_END_LINE - RULES_BEGIN_LINE + 1)) > "$STAGE/current-block"
-  cur_hash="$(hash_of "$STAGE/current-block")"
+  tr -d '\r' < "$STAGE/current-block" > "$STAGE/current-block-lf"
+  cur_hash="$(hash_of "$STAGE/current-block-lf")"
 
   if [ "$cur_hash" = "$RULES_BLOCK_SHA" ]; then
     RULES_ACTION="unchanged"
@@ -980,6 +1018,15 @@ prepare_rules() {
 apply_rules() {
   local tmp="$STAGE/agents-new" stamp where
   stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # The block is laid with the file's own line ending. Its recorded hash is of
+  # the LF form either way.
+  RULES_BLANK='\n'
+  RULES_BLOCK_OUT="$RULES_BLOCK_FILE"
+  if [ "$RULES_CRLF" -eq 1 ]; then
+    RULES_BLANK='\r\n'
+    RULES_BLOCK_OUT="$STAGE/rules-block-crlf"
+    sed 's/$/\r/' "$RULES_BLOCK_FILE" > "$RULES_BLOCK_OUT" || die "could not build the rules block"
+  fi
 
   case "$RULES_ACTION" in
     skip)
@@ -990,8 +1037,8 @@ apply_rules() {
     unchanged)
       RULES_STATE="unchanged: $RULES_TARGET_NAME already holds this block"
       # Leave the recorded time alone when the record already says the same.
-      stamp="$(printf '%s' "$manifest_json" | jq -r --arg s "$RULES_SRC_SHA" --arg b "$RULES_BLOCK_SHA" --arg c "$RULES_SRC_COMMIT" \
-        'if (.rules.sourceSha256 == $s and .rules.blockSha256 == $b and (.rules.sourceCommit // "") == $c) then .rules.installedAt else "" end')"
+      stamp="$(printf '%s' "$manifest_json" | jq -r --arg s "$RULES_SRC_SHA" --arg b "$RULES_BLOCK_SHA" --arg c "$RULES_SRC_COMMIT" --arg k "$RULES_CONFIRMED" \
+        'if (.rules.sourceSha256 == $s and .rules.blockSha256 == $b and (.rules.sourceCommit // "") == $c and (.rules.sourceConfirmedCurrent | if . == null then "" else tostring end) == $k) then .rules.installedAt else "" end')"
       [ -n "$stamp" ] || stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
     create)
       RULES_STATE="created $RULES_TARGET_NAME with the rules block"
@@ -1010,12 +1057,12 @@ apply_rules() {
           if [ "$RULES_INSERT_AFTER" -gt 0 ]; then
             head -n "$RULES_INSERT_AFTER" "$RULES_AGENTS"
             # A last line with no newline needs one before anything follows it.
-            [ -n "$(head -n "$RULES_INSERT_AFTER" "$RULES_AGENTS" | tail -c 1)" ] && printf '\n'
-            sed -n "${RULES_INSERT_AFTER}p" "$RULES_AGENTS" | grep -q '[^[:space:]]' && printf '\n'
+            [ -n "$(head -n "$RULES_INSERT_AFTER" "$RULES_AGENTS" | tail -c 1)" ] && printf '%b' "$RULES_BLANK"
+            sed -n "${RULES_INSERT_AFTER}p" "$RULES_AGENTS" | grep -q '[^[:space:]]' && printf '%b' "$RULES_BLANK"
           fi
-          cat "$RULES_BLOCK_FILE"
+          cat "$RULES_BLOCK_OUT"
           if awk -v n="$RULES_INSERT_AFTER" 'END { exit !(NR > n) }' "$RULES_AGENTS"; then
-            sed -n "$((RULES_INSERT_AFTER + 1))p" "$RULES_AGENTS" | grep -q '[^[:space:]]' && printf '\n'
+            sed -n "$((RULES_INSERT_AFTER + 1))p" "$RULES_AGENTS" | grep -q '[^[:space:]]' && printf '%b' "$RULES_BLANK"
             tail -n +$((RULES_INSERT_AFTER + 1)) "$RULES_AGENTS"
           fi
         } > "$tmp" || die "could not build the new $RULES_TARGET_NAME"
@@ -1027,7 +1074,7 @@ apply_rules() {
       if [ "$DRY_RUN" -eq 0 ]; then
         {
           head -n $((RULES_BEGIN_LINE - 1)) "$RULES_AGENTS"
-          cat "$RULES_BLOCK_FILE"
+          cat "$RULES_BLOCK_OUT"
           tail -n +$((RULES_END_LINE + 1)) "$RULES_AGENTS"
         } > "$tmp" || die "could not build the new $RULES_TARGET_NAME"
         cat "$tmp" > "$RULES_AGENTS" || die "could not write $RULES_AGENTS"
@@ -1035,9 +1082,10 @@ apply_rules() {
   esac
 
   RULES_JSON="$(jq -cn --arg f "$RULES_TARGET_NAME" --arg s "$RULES_SRC_LABEL" --arg sh "$RULES_SRC_SHA" \
-    --arg bh "$RULES_BLOCK_SHA" --arg at "$stamp" --arg c "$RULES_SRC_COMMIT" \
+    --arg bh "$RULES_BLOCK_SHA" --arg at "$stamp" --arg c "$RULES_SRC_COMMIT" --arg k "$RULES_CONFIRMED" \
     '{file:$f, source:$s, sourceSha256:$sh, blockSha256:$bh, installedAt:$at}
-     + (if $c == "" then {} else {sourceCommit:$c} end)')"
+     + (if $c == "" then {} else {sourceCommit:$c} end)
+     + (if $k == "" then {} else {sourceConfirmedCurrent:($k == "true")} end)')"
 }
 
 # ------------------------------------------------------------ what to do

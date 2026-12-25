@@ -74,6 +74,61 @@ for case_ in indented tilde longer mismatched; do
   rm -rf "$tf"
 done
 
+# A Setup size line inside a fence in the first 20 lines is not the size line.
+tfs="$(new_target)" || exit 1
+printf '# Head\n```\nSetup size: FULL\n```\ntext\n' > "$tfs/AGENTS.md"
+lay "$tfs"
+check_eq "a fenced Setup size line is ignored: block after the heading" "3" "$(line_of "$tfs/AGENTS.md" "$BEGIN")"
+check_eq "and the fence is intact" "1" "$(awk '/^```$/ {n++} /shared-rules:begin/ && n % 2 == 1 {bad=1} END {print bad ? 0 : 1}' "$tfs/AGENTS.md")"
+tfs2="$(new_target)" || exit 1
+printf '~~~\nSetup size: FULL\n~~~\n\nSetup size: FULL\n\nBody.\n' > "$tfs2/AGENTS.md"
+lay "$tfs2"
+check_eq "the real Setup size line after a fence is used" "7" "$(line_of "$tfs2/AGENTS.md" "$BEGIN")"
+rm -rf "$tfs" "$tfs2"
+
+# ------------------------------------------------------ CRLF files
+to_crlf() { sed 's/$/\r/' "$1" > "$1.crlf" && mv "$1.crlf" "$1"; }
+tc="$(new_target)" || exit 1
+printf 'Setup size: FULL\r\n\r\n# Project\r\n\r\nBody.\r\n' > "$tc/AGENTS.md"
+lay "$tc"
+check_eq "a CRLF file: exit 0" 0 "$RC"
+check_eq "the block starts after the Setup size line" "3" "$(grep -n -F "$BEGIN" "$tc/AGENTS.md" | head -1 | cut -d: -f1)"
+check_eq "every line of the file ends with CRLF" "0" "$(grep -c -v $'\r$' "$tc/AGENTS.md")"
+check_eq "one begin marker" "1" "$(grep -c -F "$BEGIN" "$tc/AGENTS.md")"
+cp "$tc/AGENTS.md" "$tc/before"
+lay "$tc"
+check_eq "a second run on the CRLF file exits 0" 0 "$RC"
+check "and changes nothing" cmp -s "$tc/AGENTS.md" "$tc/before"
+printf '# Working rules\n\nAnswer first. CRLF edition.\n' > "$rules"
+lay "$tc"
+check_eq "a changed source on a CRLF file exits 0" 0 "$RC"
+check_eq "still one begin marker" "1" "$(grep -c -F "$BEGIN" "$tc/AGENTS.md")"
+check "the new text is in" grep -q "CRLF edition." "$tc/AGENTS.md"
+check_eq "still every line ends with CRLF" "0" "$(grep -c -v $'\r$' "$tc/AGENTS.md")"
+printf '# Working rules\n\nAnswer first.\n' > "$rules"
+
+# Lay with LF, convert the whole file to CRLF, run again: no second block.
+tc2="$(new_target)" || exit 1
+printf '# Project\n\nSetup size: FULL\n\nBody.\n' > "$tc2/AGENTS.md"
+lay "$tc2"
+to_crlf "$tc2/AGENTS.md"
+cp "$tc2/AGENTS.md" "$tc2/before"
+lay "$tc2"
+check_eq "after converting to CRLF, a run exits 0" 0 "$RC"
+check_eq "no second block" "1" "$(grep -c -F "$BEGIN" "$tc2/AGENTS.md")"
+check "the file is byte-identical" cmp -s "$tc2/AGENTS.md" "$tc2/before"
+check "says it is unchanged" grep -q "unchanged" "$out"
+check_eq "the manifest still says one block" "1" "$(jq -r '.rules.file | length > 0 | if . then 1 else 0 end' "$tc2/.vendored-skills.json")"
+# The same after the source changes: replaced in place, once, in CRLF.
+printf '# Working rules\n\nAnswer first. Moved on.\n' > "$rules"
+lay "$tc2"
+check_eq "changed source after conversion: exit 0" 0 "$RC"
+check_eq "one begin marker" "1" "$(grep -c -F "$BEGIN" "$tc2/AGENTS.md")"
+check "new text laid" grep -q "Moved on." "$tc2/AGENTS.md"
+check_eq "all CRLF" "0" "$(grep -c -v $'\r$' "$tc2/AGENTS.md")"
+printf '# Working rules\n\nAnswer first.\n' > "$rules"
+rm -rf "$tc" "$tc2"
+
 # -------------------------------------- no heading at all: the very top
 t5="$(new_target)" || exit 1
 printf 'Just words.\nMore words.\n' > "$t5/AGENTS.md"

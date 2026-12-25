@@ -53,11 +53,16 @@ nothing outside those lines. A new block goes directly after a `Setup size:`
 line found in the first 20 lines (the shared rules want that line near the top),
 else directly after the first heading, else at the very top; a missing or empty
 file gets the block alone. A block already in the file is never moved, wherever
-it sits. The text is `user/shared-rules.md` from the
+it sits, and the markers are found whatever the file's line ending; a CRLF file
+keeps CRLF and never gets a second block. A `Setup size:` line inside a code
+fence is ignored. The text is `user/shared-rules.md` from the
 `dep0we/claude-config` clone at `CLAUDE_CONFIG_REPO` (default
 `~/Projects/claude-config`), read from its `origin/main` with git. The tool
-never fetches, so a clone that is behind lays the older text; the report names
-the commit it read. The clone must be a full clone, not a shallow one. With no clone, no `origin/main` or no file it stops and
+never fetches the clone. Before laying it asks the live remote (`git ls-remote`,
+which changes nothing locally) whether that commit is still the tip of `main`;
+if the clone is behind, or the remote cannot be reached, the run stops, unless
+`--allow-stale-rules` says to lay the local commit. The report names the commit
+and the manifest records `sourceConfirmedCurrent` (true or false). The clone must be a full clone, not a shallow one. With no clone, no `origin/main` or no file it stops and
 writes nothing, and never falls back to another file. `SHARED_RULES_FILE`
 names a file to lay instead, for tests and trials, and records no commit. A
 source that holds a machine path, a credential or an address is refused. Re-running with an

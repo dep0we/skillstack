@@ -22,5 +22,7 @@ and the commit that last changed the file.
 
 ## Cost accepted
 
-A clone that is behind lays older text. The report prints the commit so this
-shows, but the tool does not stop it.
+Updated after review: the tool compares the clone's `origin/main` with the live
+remote (`ls-remote`) and stops when it is behind or the remote cannot be
+reached, unless `--allow-stale-rules` is given. A network is therefore needed to
+lay the rules without that flag.

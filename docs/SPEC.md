@@ -294,7 +294,14 @@ neighbours. A block that is already in the file is never moved, wherever it sits
 - **Source:** `user/shared-rules.md` at `origin/main` of the
   `dep0we/claude-config` clone named by `CLAUDE_CONFIG_REPO` (default
   `~/Projects/claude-config`). The file is read with git from that ref, never
-  from the working tree, and the tool never fetches. A missing clone, a path
+  from the working tree, and the tool never fetches the clone. It asks the live
+  remote with `git ls-remote origin refs/heads/main` (read-only, nothing in the
+  clone changes): if the clone's `origin/main` is not that tip, or the remote
+  cannot be reached, the run stops with exit 1 and nothing written, unless
+  `--allow-stale-rules` is given. The manifest records `rules.sourceConfirmedCurrent`
+  (`true`, or `false` when laid with the flag); it is absent for a `SHARED_RULES_FILE` run.
+  Markers are matched with or without a trailing CR. A block is written with the
+  line ending the file already has. A missing clone, a path
   that is not a git repository, a clone without `origin/main`, or a missing file
   is an error that names `CLAUDE_CONFIG_REPO`, exit 1, nothing written, and no
   other file is tried. The clone must be a whole repository of its own, not a folder inside another

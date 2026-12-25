@@ -275,6 +275,13 @@ check_eq "an explicit file exits 0" 0 "$?"
 check "it is the explicit file that is laid" grep -q "Explicit file." "$t8/AGENTS.md"
 check_eq "no commit is recorded for it" "null" "$(jq -c '.rules.sourceCommit' "$t8/.vendored-skills.json")"
 
+# A signature line in the log must not end up in the recorded commit.
+git -C "$CC" config log.showSignature true
+tsig="$(new_target)" || exit 1
+env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$tsig" > "$out" 2>&1
+check_eq "log.showSignature does not matter" 0 "$?"
+rm -rf "$tsig"
+git -C "$CC" config --unset log.showSignature
 # Every way the default can be missing is a stop, with nothing written and no
 # fall back to the old Systems file.
 refuse_default() {  # refuse_default <description> <repo path>
@@ -316,13 +323,6 @@ git -C "$FIXTURE_DIR/cc-trick2" update-ref -d refs/remotes/origin/main
 refuse_default "a local branch named like the full ref" "$FIXTURE_DIR/cc-trick2"
 # The trick branch really holds a good rules file, so only the ref name stops it.
 check "the trick branch holds a rules file" git -C "$FIXTURE_DIR/cc-trick2" cat-file -e "refs/heads/refs/remotes/origin/main:user/shared-rules.md"
-# A signature line in the log must not end up in the recorded commit.
-git -C "$CC" config log.showSignature true
-tsig="$(new_target)" || exit 1
-env -u SHARED_RULES_FILE CLAUDE_CONFIG_REPO="$CC" "$LAY" --rules "$tsig" > "$out" 2>&1
-check_eq "log.showSignature does not matter" 0 "$?"
-rm -rf "$tsig"
-git -C "$CC" config --unset log.showSignature
 # A symlink or a folder at the rules path is not the rules.
 git clone --quiet "$CC_ORIGIN" "$FIXTURE_DIR/cc-link" 2>/dev/null
 git -C "$FIXTURE_DIR/cc-link" config user.email test@example.invalid
