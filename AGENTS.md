@@ -2,7 +2,7 @@ Setup size: FULL
 
 # skillstack
 
-`bin/lay-pack.sh` copies chosen agent skills, and the shared-rules block, into other project repositories. Skills come from the pinned `dep0we/skills` commit; the rules text comes from `SHARED_RULES_FILE`, not from the pin. A defect here is written into every project it lays into. `README.md` explains the tool; `docs/SPEC.md` is the design and the manifest contract.
+`bin/lay-pack.sh` copies chosen agent skills, and the shared-rules block, into other project repositories. Skills come from the pinned `dep0we/skills` commit; the rules text comes from the file `SHARED_RULES_FILE` names (default under the Systems folder), not from the pin. A defect here can be written into any project it lays into. `README.md` explains the tool; `docs/SPEC.md` is the design and the manifest contract.
 
 ## Verify
 
@@ -10,7 +10,7 @@ Setup size: FULL
 
 ## Gotchas
 
-- Skills come only from `dep0we/skills` at the commit in `source.lock` (or the file `SKILLS_LOCK_FILE` names). The tool never fetches and never reads the clone's working tree (`SKILLS_REPO` points at the clone). Moving the pin means editing that lock file.
+- Skills come only from `dep0we/skills` at the commit in `source.lock` (or the file `SKILLS_LOCK_FILE` names). The tool never fetches and never reads the clone's working tree (`SKILLS_REPO` points at the clone; the tool checks that it holds the pinned commit, not that it is `dep0we/skills`). Moving the pin means editing that lock file.
 - There is no "lay every skill" option, on purpose (`README.md`, "Laying skills into a project").
 - The tool never deletes a file and never overwrites one whose hash moved. Keep both properties; tests cover them.
 - Destination directories are named in `DEST_DIRS` in `bin/lay-pack.sh`, and the agents-only case is a literal a few lines below the `--targets` handling. Both must match the allowed prefixes in `docs/SPEC.md` section 4, which describe a merge gate that is specified and not built yet.
