@@ -2,7 +2,7 @@ Setup size: FULL
 
 # skillstack
 
-`bin/lay-pack.sh` copies chosen agent skills, and the shared-rules block, from the pinned `dep0we/skills` commit into other project repositories. Every FULL repo is set up with it, so a defect here lands in all of them. `README.md` explains the tool; `docs/SPEC.md` is the design and the manifest contract.
+`bin/lay-pack.sh` copies chosen agent skills, and the shared-rules block, into other project repositories. Skills come from the pinned `dep0we/skills` commit; the rules text comes from `SHARED_RULES_FILE`, not from the pin. A defect here is written into every project it lays into. `README.md` explains the tool; `docs/SPEC.md` is the design and the manifest contract.
 
 ## Verify
 
@@ -10,16 +10,16 @@ Setup size: FULL
 
 ## Gotchas
 
-- Skills come only from `dep0we/skills` at the commit in `source.lock`. The tool never fetches and never reads the clone's working tree (`SKILLS_REPO` points at the clone). Moving the pin means editing `source.lock`.
+- Skills come only from `dep0we/skills` at the commit in `source.lock` (or the file `SKILLS_LOCK_FILE` names). The tool never fetches and never reads the clone's working tree (`SKILLS_REPO` points at the clone). Moving the pin means editing that lock file.
 - There is no "lay every skill" option, on purpose (`README.md`, "Laying skills into a project").
 - The tool never deletes a file and never overwrites one whose hash moved. Keep both properties; tests cover them.
-- Destination directories are named once, in `DEST_DIRS` in `bin/lay-pack.sh`. That list must equal the allowed prefixes in `docs/SPEC.md` section 4, or the merge gate rejects the whole manifest.
+- Destination directories are named in `DEST_DIRS` in `bin/lay-pack.sh`, and the agents-only case is a literal a few lines below the `--targets` handling. Both must match the allowed prefixes in `docs/SPEC.md` section 4, which describe a merge gate that is specified and not built yet.
 - `bin/vendor-skills.sh` and `bin/soften-tdd.py` refuse to run. `packs/` is superseded and kept because schema 4 manifests refer to it. Leave all three alone.
 - The tests are written for bash 3.2 (macOS) and run on bash 5 in CI. Each test builds throwaway fixtures; none writes into a real project.
 
 ## Data boundary
 
-The tool writes into other repositories, so never commit a machine path, credential, address or project data here. Test fixtures use invented content. `--rules` refuses a source that holds such content; keep that check.
+The tool writes into other repositories, so never commit a machine path, credential, address or project data here. Test fixtures use invented content. `--rules` refuses a source that matches its patterns for a machine path, credential, email, IP address or private hostname. It does not catch other data; keep that check and do not rely on it alone.
 
 ## Decisions and receipts
 
